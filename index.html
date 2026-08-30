@@ -1,0 +1,168 @@
+from pathlib import Path
+
+path = Path("/mnt/data/index.html")
+html = path.read_text(encoding="utf-8")
+
+# Replace the configuration constants with mode settings.
+html = html.replace(
+    """const WINDOW_SECONDS = 60;
+const FAKE_OFFSET_LIMIT = 7000;
+const DISPLAY_FPS = 15;""",
+    """const WINDOW_SECONDS = 60;
+const FAKE_OFFSET_LIMIT = 7000;
+const DISPLAY_FPS = 15;
+
+/*
+    Visual random-speed modes.
+
+    NORMAL:
+        random movement from 1 to 7000
+
+    SLOW:
+        random movement from 1 to 1500
+
+    The visual mode changes at random intervals so the
+    animation does not have an obvious repeating pattern.
+*/
+const NORMAL_MAX_MOVE = 7000;
+const SLOW_MAX_MOVE = 1500;
+
+const MODE_MIN_SECONDS = 15;
+const MODE_MAX_SECONDS = 30;
+
+let animationMode = "normal";
+let modeUntilMs = Date.now() + randomModeDuration();
+"""
+)
+
+# Add helper functions before updateDisplay.
+marker = """/* =========================================================
+   UPDATE DISPLAY
+   ========================================================= */
+
+function updateDisplay() {"""
+
+replacement = """/* =========================================================
+   RANDOM VISUAL SPEED
+   ========================================================= */
+
+function randomModeDuration() {
+    const seconds =
+        MODE_MIN_SECONDS +
+        Math.random() *
+        (MODE_MAX_SECONDS - MODE_MIN_SECONDS);
+
+    return seconds * 1000;
+}
+
+
+function chooseNextAnimationMode() {
+    /*
+        Randomly choose the next visual mode.
+
+        We intentionally do not use a strict alternating
+        pattern, so NORMAL -> NORMAL and SLOW -> SLOW are
+        both possible.
+    */
+
+    animationMode =
+        Math.random() < 0.5
+            ? "normal"
+            : "slow";
+
+    modeUntilMs =
+        Date.now() +
+        randomModeDuration();
+}
+
+
+function getCurrentMaxMove() {
+    /*
+        Change mode only after the current random interval
+        has expired.
+    */
+
+    if (Date.now() >= modeUntilMs) {
+        chooseNextAnimationMode();
+    }
+
+    return animationMode === "slow"
+        ? SLOW_MAX_MOVE
+        : NORMAL_MAX_MOVE;
+}
+
+
+/* =========================================================
+   UPDATE DISPLAY
+   ========================================================= */
+
+function updateDisplay() {"""
+
+if marker not in html:
+    raise RuntimeError("Could not find updateDisplay marker.")
+
+html = html.replace(marker, replacement)
+
+# Replace the old fixed random movement section.
+old = """    /* Fake visual animation */
+
+    const move =
+        Math.floor(
+            Math.random() * 7000
+        ) + 1;
+
+
+    if (
+        Math.random() < 0.5
+    ) {
+
+        fakeOffset += move;
+
+    } else {
+
+        fakeOffset -= move;
+    }"""
+
+new = """    /*
+        Fake visual animation.
+
+        Most of the time the normal mode allows movement
+        from 1..7000. At random intervals the animation
+        enters a slower mode using only 1..1500.
+
+        The direction remains random, just like before.
+    */
+
+    const maxMove =
+        getCurrentMaxMove();
+
+    const move =
+        Math.floor(
+            Math.random() * maxMove
+        ) + 1;
+
+
+    if (Math.random() < 0.5) {
+
+        fakeOffset += move;
+
+    } else {
+
+        fakeOffset -= move;
+    }"""
+
+if old not in html:
+    raise RuntimeError("Could not find old fake animation block.")
+
+html = html.replace(old, new)
+
+# Add mode to console status only, without changing the visible OBS layout.
+# Keep the existing status text behavior exactly as before, so no visible
+# additional UI is introduced.
+
+path.write_text(html, encoding="utf-8")
+
+print(f"Hotový súbor: {path}")
+print(f"Veľkosť: {path.stat().st_size:,} bytes")
+print("Režimy: NORMAL 1–7000 / SLOW 1–1500")
+print("Trvanie režimu: náhodne 15–30 sekúnd")

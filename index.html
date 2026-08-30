@@ -21,7 +21,7 @@ html, body {
 }
 
 #counter {
-    width: 560px;
+    width: 900px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -33,67 +33,71 @@ html, body {
     white-space: nowrap;
 }
 
-#title {
+#main-line {
     width: 100%;
-    text-align: center;
-    font-size: 30px;
-    line-height: 1.1;
-    font-weight: 700;
-    letter-spacing: 0.5px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    white-space: nowrap;
 }
 
-/*
-    IMPORTANT:
-    The number is rendered character-by-character.
-
-    Every digit has exactly the same fixed width.
-    The comma also has its own fixed width.
-
-    This completely eliminates horizontal movement
-    when the value changes.
-*/
+#title {
+    flex: 0 0 auto;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 40px;
+    line-height: 54px;
+    font-weight: 700;
+    letter-spacing: 0;
+}
 
 #number {
-    width: 100%;
-    height: 100px;
-    margin-top: 3px;
-
+    width: 430px;
+    height: 54px;
+    margin-left: 14px;
     display: flex;
     justify-content: flex-start;
     align-items: center;
-
-    font-size: 86px;
-    line-height: 100px;
-    font-weight: 800;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 40px;
+    line-height: 54px;
+    font-weight: 700;
     letter-spacing: 0;
-
     text-align: left;
 }
 
 .number-character {
     display: inline-flex;
-    width: 58px;
-    height: 100px;
+    width: 27px;
+    height: 54px;
 
     align-items: center;
     justify-content: center;
 
-    flex: 0 0 58px;
+    flex: 0 0 27px;
 
+    font-family: Arial, Helvetica, sans-serif;
+    font-weight: 700;
+    font-size: 40px;
+    line-height: 54px;
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
 }
 
 .number-comma {
     display: inline-flex;
-    width: 30px;
-    height: 100px;
+    width: 20px;
+    height: 54px;
 
     align-items: center;
     justify-content: center;
 
-    flex: 0 0 30px;
+    flex: 0 0 20px;
 
+    font-family: Arial, Helvetica, sans-serif;
+    font-weight: 700;
+    font-size: 40px;
+    line-height: 54px;
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
 }
@@ -128,11 +132,10 @@ html, body {
 
 <div id="counter">
 
-    <div id="title">
-        XRP TRADES / LAST 60 SEC
+    <div id="main-line">
+        <span id="title">TRADED PAST MINUTE:</span>
+        <div id="number"></div>
     </div>
-
-    <div id="number"></div>
 
     <div id="details">
         REAL: 0&nbsp;&nbsp; | &nbsp;&nbsp;WS: 0/0&nbsp;&nbsp; | &nbsp;&nbsp;Last trade: -

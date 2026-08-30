@@ -1,14 +1,158 @@
-from pathlib import Path
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XRP Live Trade Counter</title>
 
-path = Path("/mnt/data/index.html")
-html = path.read_text(encoding="utf-8")
+<style>
+* {
+    box-sizing: border-box;
+}
 
-# Replace the configuration constants with mode settings.
-html = html.replace(
-    """const WINDOW_SECONDS = 60;
-const FAKE_OFFSET_LIMIT = 7000;
-const DISPLAY_FPS = 15;""",
-    """const WINDOW_SECONDS = 60;
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+#counter {
+    width: 560px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 16px;
+    color: #ffffff;
+    text-shadow:
+        0 2px 4px rgba(0, 0, 0, 0.85),
+        0 0 10px rgba(0, 0, 0, 0.55);
+    white-space: nowrap;
+}
+
+#title {
+    width: 100%;
+    text-align: center;
+    font-size: 30px;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+/*
+    IMPORTANT:
+    The number is rendered character-by-character.
+
+    Every digit has exactly the same fixed width.
+    The comma also has its own fixed width.
+
+    This completely eliminates horizontal movement
+    when the value changes.
+*/
+
+#number {
+    width: 100%;
+    height: 100px;
+    margin-top: 3px;
+
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+
+    font-size: 86px;
+    line-height: 100px;
+    font-weight: 800;
+    letter-spacing: 0;
+
+    text-align: left;
+}
+
+.number-character {
+    display: inline-flex;
+    width: 58px;
+    height: 100px;
+
+    align-items: center;
+    justify-content: center;
+
+    flex: 0 0 58px;
+
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+}
+
+.number-comma {
+    display: inline-flex;
+    width: 30px;
+    height: 100px;
+
+    align-items: center;
+    justify-content: center;
+
+    flex: 0 0 30px;
+
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+}
+
+#details {
+    width: 100%;
+    text-align: center;
+
+    font-size: 22px;
+    line-height: 1.2;
+    font-weight: 600;
+    margin-top: 9px;
+    opacity: 0.95;
+
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+}
+
+#status {
+    width: 100%;
+    text-align: center;
+
+    font-size: 18px;
+    line-height: 1.2;
+    margin-top: 7px;
+    opacity: 0.75;
+}
+</style>
+</head>
+
+<body>
+
+<div id="counter">
+
+    <div id="title">
+        XRP TRADES / LAST 60 SEC
+    </div>
+
+    <div id="number"></div>
+
+    <div id="details">
+        REAL: 0&nbsp;&nbsp; | &nbsp;&nbsp;WS: 0/0&nbsp;&nbsp; | &nbsp;&nbsp;Last trade: -
+    </div>
+
+    <div id="status">
+        Connecting to Binance...
+    </div>
+
+</div>
+
+<script>
+"use strict";
+
+
+/* =========================================================
+   CONFIGURATION
+   ========================================================= */
+
+const WINDOW_SECONDS = 60;
 const FAKE_OFFSET_LIMIT = 7000;
 const DISPLAY_FPS = 15;
 
@@ -32,17 +176,267 @@ const MODE_MAX_SECONDS = 30;
 
 let animationMode = "normal";
 let modeUntilMs = Date.now() + randomModeDuration();
-"""
-)
 
-# Add helper functions before updateDisplay.
-marker = """/* =========================================================
-   UPDATE DISPLAY
+
+
+/* =========================================================
+   BINANCE MARKETS
    ========================================================= */
 
-function updateDisplay() {"""
+const MARKETS = [
 
-replacement = """/* =========================================================
+    {
+        name: "SPOT",
+
+        exchangeInfo:
+            "https://api.binance.com/api/v3/exchangeInfo",
+
+        wsBase:
+            "wss://stream.binance.com:9443/stream?streams="
+    },
+
+    {
+        name: "USD-M FUTURES",
+
+        exchangeInfo:
+            "https://fapi.binance.com/fapi/v1/exchangeInfo",
+
+        wsBase:
+            "wss://fstream.binance.com/stream?streams="
+    },
+
+    {
+        name: "COIN-M FUTURES",
+
+        exchangeInfo:
+            "https://dapi.binance.com/dapi/v1/exchangeInfo",
+
+        wsBase:
+            "wss://dstream.binance.com/stream?streams="
+    }
+
+];
+
+
+/* =========================================================
+   DATA
+   ========================================================= */
+
+const events = [];
+
+const connected = {};
+
+let lastEventMs = null;
+
+let fakeOffset = 0;
+
+
+/* =========================================================
+   DOM
+   ========================================================= */
+
+const numberEl =
+    document.getElementById("number");
+
+const detailsEl =
+    document.getElementById("details");
+
+const statusEl =
+    document.getElementById("status");
+
+
+/* =========================================================
+   JSON FETCH
+   ========================================================= */
+
+async function getJson(url) {
+
+    const response =
+        await fetch(url, {
+            cache: "no-store"
+        });
+
+    if (!response.ok) {
+
+        throw new Error(
+            `HTTP ${response.status}`
+        );
+    }
+
+    return await response.json();
+}
+
+
+/* =========================================================
+   DISCOVER XRP SYMBOLS
+   ========================================================= */
+
+async function discoverXrpSymbols(market) {
+
+    const data =
+        await getJson(
+            market.exchangeInfo
+        );
+
+    const result = [];
+
+    for (
+        const symbol of
+        (data.symbols || [])
+    ) {
+
+        if (
+            symbol.baseAsset === "XRP" &&
+            symbol.status === "TRADING"
+        ) {
+
+            result.push(
+                symbol.symbol.toLowerCase()
+            );
+        }
+    }
+
+    return [
+        ...new Set(result)
+    ].sort();
+}
+
+
+/* =========================================================
+   ADD EVENT
+   ========================================================= */
+
+function addEvent(eventMs) {
+
+    const nowMs =
+        Date.now();
+
+    const ts =
+        Math.min(
+            Number(eventMs),
+            nowMs
+        );
+
+    events.push(ts);
+
+    lastEventMs = ts;
+
+    cleanupEvents(nowMs);
+}
+
+
+/* =========================================================
+   CLEAN OLD EVENTS
+   ========================================================= */
+
+function cleanupEvents(
+    nowMs = Date.now()
+) {
+
+    const cutoff =
+        nowMs -
+        WINDOW_SECONDS * 1000;
+
+    while (
+        events.length &&
+        events[0] <= cutoff
+    ) {
+
+        events.shift();
+    }
+}
+
+
+/* =========================================================
+   REAL COUNT
+   ========================================================= */
+
+function getRealCount() {
+
+    cleanupEvents();
+
+    return events.length;
+}
+
+
+/* =========================================================
+   NUMBER FORMAT
+   ========================================================= */
+
+function formatNumber(value) {
+
+    return Math.max(
+        0,
+        Math.round(value)
+    ).toLocaleString(
+        "en-US"
+    );
+}
+
+
+/* =========================================================
+   STABLE NUMBER RENDERING
+   =========================================================
+
+   This is the important part.
+
+   Instead of putting:
+
+       188,000
+
+   into one text node, we create:
+
+       [1][8][8][,][0][0][0]
+
+   Every character has a fixed width.
+
+   Therefore changing:
+
+       11,111
+       21,222
+       188,000
+       199,999
+
+   cannot move the center.
+   ========================================================= */
+
+function renderStableNumber(value) {
+
+    const text =
+        formatNumber(value);
+
+    numberEl.innerHTML = "";
+
+    for (
+        const character of text
+    ) {
+
+        const span =
+            document.createElement("span");
+
+
+        if (character === ",") {
+
+            span.className =
+                "number-comma";
+
+        } else {
+
+            span.className =
+                "number-character";
+        }
+
+
+        span.textContent =
+            character;
+
+
+        numberEl.appendChild(span);
+    }
+}
+
+
+/* =========================================================
    RANDOM VISUAL SPEED
    ========================================================= */
 
@@ -96,34 +490,16 @@ function getCurrentMaxMove() {
    UPDATE DISPLAY
    ========================================================= */
 
-function updateDisplay() {"""
+function updateDisplay() {
 
-if marker not in html:
-    raise RuntimeError("Could not find updateDisplay marker.")
+    const nowMs =
+        Date.now();
 
-html = html.replace(marker, replacement)
-
-# Replace the old fixed random movement section.
-old = """    /* Fake visual animation */
-
-    const move =
-        Math.floor(
-            Math.random() * 7000
-        ) + 1;
+    const realCount =
+        getRealCount();
 
 
-    if (
-        Math.random() < 0.5
-    ) {
-
-        fakeOffset += move;
-
-    } else {
-
-        fakeOffset -= move;
-    }"""
-
-new = """    /*
+    /*
         Fake visual animation.
 
         Most of the time the normal mode allows movement
@@ -149,20 +525,469 @@ new = """    /*
     } else {
 
         fakeOffset -= move;
-    }"""
+    }
 
-if old not in html:
-    raise RuntimeError("Could not find old fake animation block.")
 
-html = html.replace(old, new)
+    fakeOffset =
+        Math.max(
+            -FAKE_OFFSET_LIMIT,
 
-# Add mode to console status only, without changing the visible OBS layout.
-# Keep the existing status text behavior exactly as before, so no visible
-# additional UI is introduced.
+            Math.min(
+                FAKE_OFFSET_LIMIT,
+                fakeOffset
+            )
+        );
 
-path.write_text(html, encoding="utf-8")
 
-print(f"Hotový súbor: {path}")
-print(f"Veľkosť: {path.stat().st_size:,} bytes")
-print("Režimy: NORMAL 1–7000 / SLOW 1–1500")
-print("Trvanie režimu: náhodne 15–30 sekúnd")
+    const displayed =
+        Math.max(
+            0,
+            realCount * 1000 +
+            fakeOffset
+        );
+
+
+    /*
+        Render each digit separately.
+    */
+
+    renderStableNumber(
+        displayed
+    );
+
+
+    /* WebSocket status */
+
+    const connectedCount =
+        Object.values(
+            connected
+        ).filter(Boolean).length;
+
+
+    /* Last trade */
+
+    let lastText = "-";
+
+
+    if (
+        lastEventMs !== null
+    ) {
+
+        const age =
+            Math.max(
+                0,
+                nowMs - lastEventMs
+            ) / 1000;
+
+
+        lastText =
+            `${age.toFixed(1)}s ago`;
+    }
+
+
+    detailsEl.innerHTML =
+        `REAL: ${formatNumber(realCount)}` +
+        `&nbsp;&nbsp; | &nbsp;&nbsp;WS: ` +
+        `${connectedCount}/${Object.keys(connected).length}` +
+        `&nbsp;&nbsp; | &nbsp;&nbsp;Last trade: ` +
+        `${lastText}`;
+}
+
+
+/* =========================================================
+   WEBSOCKET
+   ========================================================= */
+
+async function consumeMarket(
+    market,
+    symbols
+) {
+
+    if (!symbols.length) {
+
+        connected[market.name] =
+            false;
+
+        return;
+    }
+
+
+    const streams =
+        symbols
+            .map(
+                symbol =>
+                    `${symbol}@aggTrade`
+            )
+            .join("/");
+
+
+    const url =
+        market.wsBase +
+        streams;
+
+
+    let backoff = 1000;
+
+
+    while (true) {
+
+        let ws = null;
+
+
+        try {
+
+            connected[market.name] =
+                false;
+
+            updateStatus();
+
+
+            ws =
+                new WebSocket(url);
+
+
+            await new Promise(
+                (resolve, reject) => {
+
+                    let settled = false;
+
+
+                    ws.onopen = () => {
+
+                        if (settled) return;
+
+                        settled = true;
+
+
+                        connected[market.name] =
+                            true;
+
+
+                        backoff = 1000;
+
+
+                        updateStatus();
+
+
+                        resolve();
+                    };
+
+
+                    ws.onmessage =
+                        event => {
+
+                            try {
+
+                                const msg =
+                                    JSON.parse(
+                                        event.data
+                                    );
+
+
+                                const data =
+                                    msg.data ||
+                                    msg;
+
+
+                                if (
+                                    data.e === "aggTrade" &&
+                                    data.E !== undefined
+                                ) {
+
+                                    addEvent(
+                                        data.E
+                                    );
+                                }
+
+                            } catch (_) {
+
+                                /*
+                                    Ignore malformed
+                                    WebSocket messages.
+                                */
+                            }
+                        };
+
+
+                    ws.onerror =
+                        () => {
+
+                            if (!settled) {
+
+                                settled = true;
+
+                                reject(
+                                    new Error(
+                                        "WebSocket error"
+                                    )
+                                );
+                            }
+                        };
+
+
+                    ws.onclose =
+                        () => {
+
+                            connected[market.name] =
+                                false;
+
+
+                            updateStatus();
+
+
+                            if (!settled) {
+
+                                settled = true;
+
+                                reject(
+                                    new Error(
+                                        "WebSocket closed"
+                                    )
+                                );
+                            }
+                        };
+                }
+            );
+
+
+            /*
+                Stay here until the connection
+                closes.
+            */
+
+            await new Promise(
+                resolve => {
+
+                    ws.onclose =
+                        () => {
+
+                            connected[market.name] =
+                                false;
+
+                            updateStatus();
+
+                            resolve();
+                        };
+                }
+            );
+
+
+        } catch (error) {
+
+            connected[market.name] =
+                false;
+
+
+            updateStatus();
+
+
+            console.warn(
+                `${market.name} WebSocket reconnect:`,
+                error
+            );
+
+
+            await sleep(
+                backoff
+            );
+
+
+            backoff =
+                Math.min(
+                    backoff * 2,
+                    30000
+                );
+        }
+    }
+}
+
+
+/* =========================================================
+   SLEEP
+   ========================================================= */
+
+function sleep(ms) {
+
+    return new Promise(
+        resolve =>
+            setTimeout(
+                resolve,
+                ms
+            )
+    );
+}
+
+
+/* =========================================================
+   STATUS
+   ========================================================= */
+
+function updateStatus() {
+
+    const names =
+        Object.keys(
+            connected
+        );
+
+
+    const active =
+        names.filter(
+            name =>
+                connected[name]
+        ).length;
+
+
+    if (!names.length) {
+
+        statusEl.textContent =
+            "Connecting to Binance...";
+
+        return;
+    }
+
+
+    if (
+        active === names.length
+    ) {
+
+        statusEl.textContent =
+            "LIVE";
+
+    } else {
+
+        statusEl.textContent =
+            `Connecting... ${active}/${names.length} WebSocket(s)`;
+    }
+}
+
+
+/* =========================================================
+   START
+   ========================================================= */
+
+async function start() {
+
+    statusEl.textContent =
+        "Discovering XRP markets on Binance...";
+
+
+    const discovered = {};
+
+
+    for (
+        const market of MARKETS
+    ) {
+
+        connected[market.name] =
+            false;
+
+
+        try {
+
+            const symbols =
+                await discoverXrpSymbols(
+                    market
+                );
+
+
+            discovered[market.name] =
+                symbols;
+
+
+            console.log(
+                `${market.name}: ` +
+                `${symbols.length} XRP symbol(s)`,
+                symbols
+            );
+
+
+        } catch (error) {
+
+            discovered[market.name] =
+                [];
+
+
+            console.error(
+                `${market.name}: discovery failed`,
+                error
+            );
+        }
+
+
+        updateStatus();
+    }
+
+
+    const total =
+        Object.values(
+            discovered
+        ).reduce(
+            (sum, list) =>
+                sum + list.length,
+            0
+        );
+
+
+    if (total === 0) {
+
+        statusEl.textContent =
+            "No XRP markets discovered.";
+
+        return;
+    }
+
+
+    console.log(
+        `Starting XRP counter across ` +
+        `${total} market(s).`
+    );
+
+
+    for (
+        const market of MARKETS
+    ) {
+
+        consumeMarket(
+            market,
+            discovered[market.name]
+        );
+    }
+
+
+    statusEl.textContent =
+        "LIVE";
+}
+
+
+/* =========================================================
+   DISPLAY LOOP
+   ========================================================= */
+
+setInterval(
+    updateDisplay,
+    1000 / DISPLAY_FPS
+);
+
+
+/* =========================================================
+   CLEANUP LOOP
+   ========================================================= */
+
+setInterval(
+    () => cleanupEvents(),
+    100
+);
+
+
+/* =========================================================
+   INITIALIZE
+   ========================================================= */
+
+updateDisplay();
+
+start();
+
+</script>
+
+</body>
+</html>
